@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { topPrizeFactor, analyze, rank, bestByPrize, METRICS, oddsProblems, addSoldPriors, soldEstimate } from "../score.js";
+import { topPrizeFactor, analyze, rank, bestByPrize, METRICS, oddsProblems, addSoldPriors, soldEstimate, isOut, mergeTile } from "../score.js";
 import { parseTopPrizesPage } from "./lib.mjs";
 
 const data = JSON.parse(fs.readFileSync(new URL("../data/games.json", import.meta.url), "utf8"));
@@ -99,4 +99,42 @@ test("age: start date outranks game number when both are known", () => {
   const reissue = mk(50, "2026-10-05", 0, 3); // low number, but only just went on sale
   addSoldPriors([...old, ...fresh, reissue]);
   assert.ok(reissue.soldPrior < 0.3, `${reissue.soldPrior}`);
+});
+
+test("mergeTile: ERROR tiles count as not buyable", () => {
+  const t = (status, tickets_left = -1) => ({ status, tickets_left });
+  assert.deepEqual(mergeTile(undefined, t("error")), { soldOut: false, error: true, left: -1 });
+  assert.deepEqual(mergeTile(undefined, t("sold_out")), { soldOut: true, error: false, left: -1 });
+  assert.deepEqual(mergeTile(undefined, t("available", 4)), { soldOut: false, error: false, left: 4 });
+  assert.ok(isOut(mergeTile(undefined, t("error"))));
+  assert.ok(!isOut(mergeTile(undefined, t("available"))));
+  // Same game on two tiles in one scan: buyable if either tile is.
+  assert.ok(!isOut(mergeTile(mergeTile(undefined, t("error")), t("available"), true)));
+  assert.ok(!isOut(mergeTile(mergeTile(undefined, t("available")), t("error"), true)));
+  // A later scan replaces an earlier one, so a game that has since errored drops out.
+  assert.ok(isOut(mergeTile({ soldOut: false, error: false, left: -1 }, t("error"), false)));
+  // And a game that was errored comes back once a new scan shows it buyable.
+  assert.ok(!isOut(mergeTile({ soldOut: false, error: true, left: -1 }, t("available"), false)));
+});
+
+test("machine photo 2026-11-30: the two ERROR games leave the list", () => {
+  // Tiles as they appear on the machine in the photo, keyed to game numbers.
+  const photo = [
+    [1737, "available"], [1770, "available"], [1423, "available"], [1900, "error"], // Mystery Box Giveaway
+    [1921, "error"], // $500,000 Hollywood Riches
+    [1927, "available"], [1835, "available"], [1907, "available"],
+    [1908, "available"], [1918, "available"], [1897, "available"], [1411, "available"],
+  ];
+  // The same machine scanned earlier, before those two games errored.
+  const selected = new Map(photo.map(([n]) => [n, { soldOut: false, error: false, left: -1 }]));
+  const seen = new Set();
+  for (const [n, status] of photo) {
+    selected.set(n, mergeTile(selected.get(n), { status, tickets_left: -1 }, seen.has(n)));
+    seen.add(n);
+  }
+  const buyable = [...selected].filter(([, s]) => !isOut(s)).map(([n]) => n);
+  assert.equal(buyable.length, 10);
+  assert.ok(!buyable.includes(1900) && !buyable.includes(1921));
+  assert.ok(selected.get(1900).error && selected.get(1921).error);
+  for (const n of [1900, 1921]) assert.ok(game(n), `game ${n} is in the active list`);
 });
