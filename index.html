@@ -116,7 +116,7 @@
 </dialog>
 
 <script type="module">
-import { analyze, rank, bestByPrize, METRICS, oddsProblems, addSoldPriors } from "./score.js";
+import { analyze, rank, bestByPrize, METRICS, oddsProblems, addSoldPriors, isOut, mergeTile } from "./score.js";
 
 const MODEL = "claude-opus-5-5";
 const SDK_URL = "https://esm.sh/@anthropic-ai/sdk@1.8.0";
@@ -132,7 +132,7 @@ const LIVE_DATA = "https://raw.githubusercontent.com/restlessbenjamin/BoringRigh
 let DATA = null;
 let DATA_BASE = "data/";
 let GAMES = new Map();
-let selected = new Map(store.get("selected", [])); // num -> { soldOut, left }
+let selected = new Map(store.get("selected", [])); // num -> { soldOut, error, left }
 let tab = store.get("tab", "jackpot");
 let maxPrice = store.get("maxPrice", 0);
 
@@ -170,15 +170,18 @@ function saveSel() { store.set("selected", [...selected]); }
 function renderChips() {
   $("chips").innerHTML = [...selected].map(([n, s]) => {
     const g = GAMES.get(n);
-    return `<span class="chip ${s.soldOut ? "out" : ""}">${esc(g.name)} <b>$${g.price}</b>${s.left > 0 ? ` <small>${s.left} left</small>` : ""}${s.soldOut ? " <small>sold out</small>" : ""}<button data-rm="${n}" aria-label="Remove ${esc(g.name)}">×</button></span>`;
+    return `<span class="chip ${isOut(s) ? "out" : ""}">${esc(g.name)} <b>$${g.price}</b>${s.left > 0 ? ` <small>${s.left} left</small>` : ""}${s.error ? " <small>error</small>" : s.soldOut ? " <small>sold out</small>" : ""}<button data-rm="${n}" aria-label="Remove ${esc(g.name)}">×</button></span>`;
   }).join("");
   $("selBox").hidden = selected.size === 0;
-  const out = [...selected.values()].filter((x) => x.soldOut).length;
-  $("selSummary").textContent = `${selected.size} game${selected.size === 1 ? "" : "s"} on this machine${out ? ` (${out} sold out)` : ""} · show / edit`;
+  const vals = [...selected.values()];
+  const sold = vals.filter((x) => x.soldOut && !x.error).length;
+  const err = vals.filter((x) => x.error).length;
+  const notes = [sold && `${sold} sold out`, err && `${err} showing error`].filter(Boolean).join(", ");
+  $("selSummary").textContent = `${selected.size} game${selected.size === 1 ? "" : "s"} on this machine${notes ? ` (${notes})` : ""} · show / edit`;
 }
 
 function pool() {
-  const nums = selected.size ? [...selected].filter(([, s]) => !s.soldOut).map(([n]) => n) : [...GAMES.keys()];
+  const nums = selected.size ? [...selected].filter(([, s]) => !isOut(s)).map(([n]) => n) : [...GAMES.keys()];
   return nums.map((n) => analyze(GAMES.get(n))).filter(Boolean).filter((a) => !maxPrice || a.price <= maxPrice);
 }
 
@@ -226,7 +229,7 @@ function render() {
   renderChips();
   const all = pool();
   const noOdds = (selected.size ? [...selected.keys()] : []).map((n) => GAMES.get(n)).filter((g) => !g.odds);
-  $("scope").textContent = selected.size ? `Games on this machine (${[...selected.values()].filter((s) => !s.soldOut).length})` : "All active games";
+  $("scope").textContent = selected.size ? `Games on this machine (${[...selected.values()].filter((s) => !isOut(s)).length})` : "All active games";
   $("scopeHint").innerHTML = (selected.size ? "" : "Scan a machine to compare only what it sells. ") +
     (noOdds.length ? `<span class="flag">No odds table yet for: ${noOdds.map((g) => esc(g.name)).join(", ")}.</span>` : "");
 
@@ -371,10 +374,10 @@ const TICKET_SCHEMA = {
           name_on_screen: { type: "string" },
           price: { type: "integer" },
           game_number: { type: "integer", description: "Game number from the supplied list, or 0 if no listed game matches" },
-          sold_out: { type: "boolean" },
+          status: { type: "string", enum: ["available", "sold_out", "error"], description: "sold_out for a SOLD OUT label, error for an ERROR or other can't-buy label, otherwise available" },
           tickets_left: { type: "integer", description: "Number shown on a 'tickets left' badge, or -1 if none is shown" },
         },
-        required: ["name_on_screen", "price", "game_number", "sold_out", "tickets_left"],
+        required: ["name_on_screen", "price", "game_number", "status", "tickets_left"],
         additionalProperties: false,
       },
     },
@@ -385,7 +388,7 @@ const TICKET_SCHEMA = {
 
 async function readMachine(img) {
   const list = [...GAMES.values()].map((g) => `${g.num} | ${g.name} | $${g.price}`).join("\n");
-  const system = "You read photos of Georgia Lottery scratch-off vending machine screens. Each tile on the screen shows one ticket's artwork with its price in a round badge. Report every ticket tile you can see, including partly visible ones you can still identify, and match each to a game in the supplied list using both the name and the price. The artwork is stylised, so match on meaning rather than exact spelling: for example '100X The Money' on a $20 tile is '100x The Money', and any 'Billionaire Club' presentation such as 'Billionaire Riches' is the Billionaire Club Series game. A tile greyed out with a SOLD OUT label is sold out. If the same game appears on more than one tile, report it once, preferring the tile that is not sold out. Use game_number 0 only when no listed game fits.";
+  const system = "You read photos of Georgia Lottery scratch-off vending machine screens. Each tile on the screen shows one ticket's artwork with its price in a round badge. Report every ticket tile you can see, including partly visible ones you can still identify, and match each to a game in the supplied list using both the name and the price. The artwork is stylised, so match on meaning rather than exact spelling: for example '100X The Money' on a $20 tile is '100x The Money', and any 'Billionaire Club' presentation such as 'Billionaire Riches' is the Billionaire Club Series game. Tiles that cannot be bought are usually greyed or dimmed with a label across the artwork: a SOLD OUT label means status sold_out; an ERROR label, or any other label saying the ticket can't be bought right now (OUT OF ORDER, UNAVAILABLE, a red warning badge), means status error. Still identify and report those tiles; a dimmed tile's name and price are often faint but readable. Any tile without such a label is available. If the same game appears on more than one tile, report it once, preferring a tile that is available. Use game_number 0 only when no listed game fits.";
   const out = await askJson(
     [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: img.data } },
      { type: "text", text: `Active games (number | name | price):\n${list}\n\nList the tickets visible on this machine screen.` }],
@@ -436,6 +439,7 @@ async function scan(files) {
   if (!DATA) return;
   if (!files.length) { status("No photo was received from the picker. Try again, or use Take photo.", true); return; }
   let added = 0;
+  const seen = new Set(); // games already read in this scan: duplicate tiles merge, earlier scans get replaced
   const unknown = [];
   const failed = [];
   for (let i = 0; i < files.length; i++) {
@@ -447,9 +451,9 @@ async function scan(files) {
         const g = GAMES.get(t.game_number);
         if (!g) { unknown.push(`${t.name_on_screen} ($${t.price})`); continue; }
         const prev = selected.get(g.num);
-        const soldOut = prev && !prev.soldOut ? false : t.sold_out;
         if (!prev) added++;
-        selected.set(g.num, { soldOut, left: Math.max(t.tickets_left, prev?.left ?? -1) });
+        selected.set(g.num, mergeTile(prev, t, seen.has(g.num)));
+        seen.add(g.num);
       }
       saveSel();
       render();

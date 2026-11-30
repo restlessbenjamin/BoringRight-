@@ -136,6 +136,23 @@ export function bestByPrize(analyses, levels = PRIZE_LEVELS) {
     .filter((x) => x.rows.length);
 }
 
+/** A game on the machine that can't be bought right now: sold out, or showing an ERROR overlay. */
+export const isOut = (s) => !!(s && (s.soldOut || s.error));
+
+/**
+ * Fold one tile read from a machine photo into what we know about that game.
+ * tile.status is "available", "sold_out" or "error".
+ * Within one scan the same game can sit on several tiles; it counts as buyable if any tile is.
+ * A new scan replaces what an earlier scan said, so a game that has since errored or sold out stops showing as available.
+ */
+export function mergeTile(prev, tile, seenThisScan = false) {
+  const left = Math.max(tile.tickets_left ?? -1, seenThisScan ? prev?.left ?? -1 : -1);
+  if (tile.status === "available" || (seenThisScan && prev && !isOut(prev)))
+    return { soldOut: false, error: false, left };
+  const error = tile.status === "error" || (seenThisScan && !!prev?.error);
+  return { soldOut: !error, error, left };
+}
+
 /** Same checks the data pipeline uses, for odds tables read on the phone. */
 export function oddsProblems(odds, game) {
   const p = [];
