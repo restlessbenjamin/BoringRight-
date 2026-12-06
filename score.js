@@ -198,3 +198,80 @@ export function oddsProblems(odds, game) {
   }
   return p;
 }
+
+// ---------- standouts ----------
+// What is unusual about a game, for badges. "Typical" always means the median
+// across the reference set (every active game), per dollar, so a $30 ticket is
+// not flagged just for being a $30 ticket.
+
+const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)] : 0; };
+const quantile = (xs, q) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))] : 0; };
+const short = (n) => (n >= 1e6 ? `$${n / 1e6}M` : n >= 1000 ? `$${n / 1000}K` : `$${n}`);
+
+export const STANDOUT_LEVELS = [100, 500, 1000, 10000, 100000, 1000000];
+
+/**
+ * Flags for each game in `pool`, judged against `reference` (all active games).
+ * Returns Map(num -> [{ kind, tone, label, detail }]), strongest first.
+ * tone: "best" (best on this machine), "good", "warn", "bad".
+ * `machine` adds the best-on-this-machine crowns, which only mean something
+ * when the pool is one machine's games.
+ */
+export function standouts(pool, reference = pool, { machine = false } = {}) {
+  const out = new Map(pool.map((a) => [a.game.num, []]));
+  const add = (a, flag) => out.get(a.game.num).push(flag);
+  const ref = reference.length ? reference : pool;
+
+  const typical = Object.fromEntries(STANDOUT_LEVELS.map((L) => {
+    const vals = ref.map((a) => a.atLeast(L) / a.price).filter((v) => v > 0);
+    // "usual" is the median; "rare" is the level only about one game in twenty reaches.
+    return [L, vals.length >= 5 ? { usual: median(vals), rare: quantile(vals, 0.95) } : null];
+  }));
+  const retHi = quantile(ref.map((a) => a.returnRate), 0.9), retLo = quantile(ref.map((a) => a.returnRate), 0.1);
+  const anyHi = quantile(ref.map((a) => a.pAny), 0.9);
+
+  if (machine && pool.length >= 3) {
+    const crown = (key, label, detail) => {
+      const best = rank(pool, METRICS[key].value)[0];
+      if (best) add(best.a, { kind: "best-" + key, tone: "best", label, detail: detail(best.a) });
+    };
+    crown("big", "Best $1M+ shot here", () => "Best chance per dollar at $1,000,000 or more on this machine.");
+    crown("jackpot", "Best top-prize shot here", () => "Best chance per dollar at its top prize on this machine.");
+    crown("ret", "Best payback here", (a) => `Highest payback on this machine, about ${Math.round(a.returnRate * 100)}¢ per $1.`);
+    crown("any", "Most wins per $ here", () => "Most winning tickets per dollar on this machine.");
+  }
+
+  for (const a of pool) {
+    // A prize size where this game's printed table is far more generous than usual.
+    let hot = null;
+    for (const L of STANDOUT_LEVELS) {
+      if (!typical[L] || L > a.topPrize) continue;
+      const p = a.atLeast(L), perDollar = p / a.price, ratio = perDollar / typical[L].usual;
+      if (perDollar >= typical[L].rare && ratio >= 2 && (!hot || ratio > hot.ratio)) hot = { L, p, ratio };
+    }
+    if (hot) add(a, { kind: "hot", tone: "good", label: `Strong at ${short(hot.L)}+`,
+      detail: `${short(hot.L)} or more: 1 in ${Math.round(1 / hot.p).toLocaleString("en-US")}, about ${hot.ratio.toFixed(1)}× the usual chance per dollar.` });
+
+    if (a.topTotal != null && a.agePrior != null) {
+      if (a.topLeft === 0) add(a, { kind: "gone", tone: "bad", label: "Top prize gone", detail: `All ${a.topTotal} top prizes have been claimed.` });
+      else {
+        if (a.topFactor >= 1.5) add(a, { kind: "boost", tone: "good", label: `Top prize ×${a.topFactor.toFixed(1)}`,
+          detail: `Top prizes are being claimed more slowly than tickets are selling: ${a.topLeft} of ${a.topTotal} left with about ${Math.round(a.sold * 100)}% of tickets sold.` });
+        else if (a.topFactor <= 0.7) add(a, { kind: "drained", tone: "warn", label: `Top prize ×${a.topFactor.toFixed(1)}`,
+          detail: `Top prizes have gone faster than tickets: ${a.topLeft} of ${a.topTotal} left with about ${Math.round(a.sold * 100)}% of tickets sold.` });
+        if (a.topLeft === a.topTotal && a.agePrior >= 0.3) add(a, { kind: "untouched", tone: "good", label: "No top prize claimed yet",
+          detail: `All ${a.topTotal} top prizes are still out there; games this age have usually given up about ${Math.round(a.agePrior * 100)}%.` });
+      }
+    }
+
+    const crowned = (k) => out.get(a.game.num).some((f) => f.kind === k);
+    if (a.returnRate >= retHi && !crowned("best-ret")) add(a, { kind: "payback-high", tone: "good", label: `Pays ${Math.round(a.returnRate * 100)}¢/$1`, detail: "Payback is in the top tenth of all active games." });
+    else if (a.returnRate <= retLo && a.returnRate < retHi) add(a, { kind: "payback-low", tone: "warn", label: `Pays ${Math.round(a.returnRate * 100)}¢/$1`, detail: "Payback is in the bottom tenth of all active games." });
+
+    if (a.pAny >= anyHi) add(a, { kind: "wins-often", tone: "good", label: `Wins 1 in ${(1 / a.pAny).toFixed(2)}`, detail: "Wins something more often than nine in ten active games." });
+  }
+
+  const order = { best: 0, good: 1, bad: 2, warn: 3 };
+  for (const flags of out.values()) flags.sort((x, y) => order[x.tone] - order[y.tone]);
+  return out;
+}
