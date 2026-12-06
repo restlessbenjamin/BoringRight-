@@ -6,7 +6,7 @@
 //    galottery.com directly).
 // Writes data/games.json, which is the only file the app loads.
 import fs from "node:fs/promises";
-import { parseTopPrizesPage } from "./lib.mjs";
+import { parseTopPrizesPage, appendHistory } from "./lib.mjs";
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 const PAGE = "https://www.galottery.com/en-us/games/scratchers/scratchers-top-prizes-claimed.html";
@@ -64,5 +64,16 @@ const out = {
   }),
 };
 await fs.writeFile(new URL("games.json", root), JSON.stringify(out) + "\n");
+
+// Weekly history of claim counts. Only the scheduled job keeps it (KEEP_HISTORY=1),
+// carrying the file forward from the data branch, so local runs leave no stray file.
+if (process.env.KEEP_HISTORY) {
+  const file = new URL("history.json", root);
+  let history = {};
+  try { history = JSON.parse(await fs.readFile(file, "utf8")); } catch {}
+  history = appendHistory(history, asOf, games);
+  await fs.writeFile(file, JSON.stringify(history) + "\n");
+  console.log(`History now covers ${Object.keys(history).length} week(s)`);
+}
 console.log(`${games.length} games, data as of ${asOf}`);
 if (missing.length) console.log(`Games without a stored odds table:\n  ${missing.join("\n  ")}`);

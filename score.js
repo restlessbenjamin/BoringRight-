@@ -68,6 +68,30 @@ export function topPrizeFactor(claimed, total, sold = claimed / (total + 1)) {
   return (total - claimed) / total / (1 - Math.min(sold, MAX_SOLD));
 }
 
+/**
+ * How sure the sold estimate is. Treats the share sold as a Beta distribution
+ * built from the game's own claims plus the age-group evidence, and returns
+ * the low and high ends of the middle 80% of the resulting top-prize factor.
+ * A game with 3 top prizes gets a wide range; one with hundreds a narrow one.
+ */
+export function factorRange(claimed, total, prior, level = 0.8) {
+  if (!total || claimed >= total || prior == null) return null;
+  const a = claimed + PRIOR_WEIGHT * prior + 1e-6, b = total - claimed + PRIOR_WEIGHT * (1 - prior) + 1e-6;
+  const N = 2000, xs = [], logw = [];
+  for (let i = 0; i < N; i++) {
+    const x = (i + 0.5) / N;
+    xs.push(x);
+    logw.push((a - 1) * Math.log(x) + (b - 1) * Math.log(1 - x));
+  }
+  const m = Math.max(...logw);
+  const w = logw.map((l) => Math.exp(l - m));
+  const sum = w.reduce((s, v) => s + v, 0);
+  const q = (p) => { let c = 0; for (let i = 0; i < N; i++) { c += w[i] / sum; if (c >= p) return xs[i]; } return xs[N - 1]; };
+  const left = (total - claimed) / total;
+  const f = (sold) => left / (1 - Math.min(sold, MAX_SOLD));
+  return { lo: f(q((1 - level) / 2)), hi: f(q(1 - (1 - level) / 2)) };
+}
+
 /** Per-game numbers. Returns null when the game has no odds table. */
 export function analyze(game) {
   const o = game.odds;
@@ -89,6 +113,8 @@ export function analyze(game) {
   const best = cash[cash.length - 1];
   const atLeast = (x, hi = Infinity) => cash.filter((t) => t.prize >= x && t.prize < hi).reduce((s, t) => s + t.pNow, 0);
   const ev = tiers.reduce((s, t) => s + t.prize * t.pNow, 0);
+  // What an ordinary run of tickets pays: the same sum without the prizes almost nobody hits.
+  const evEveryday = tiers.filter((t) => t.prize < GRAND_PRIZE_MIN).reduce((s, t) => s + t.prize * t.pNow, 0);
   return {
     game,
     price: game.price,
@@ -105,6 +131,9 @@ export function analyze(game) {
     sold,
     agePrior: game.soldPrior ?? null,
     topFactor: best.factor,
+    topRange: useAge && best.top ? factorRange(best.top.claimed, best.top.total, game.soldPrior) : null,
+    topShareLeft: best.top && best.top.total ? (best.top.total - best.top.claimed) / best.top.total : null,
+    everydayRate: evEveryday / game.price,
     atLeast,
   };
 }
@@ -118,6 +147,8 @@ export const METRICS = {
   mid: { label: "$500–$50K", value: (a) => a.atLeast(500, 100000) / a.price },
   any: { label: "Any win", value: (a) => a.pAny / a.price },
   ret: { label: "Return", value: (a) => a.returnRate },
+  // Top prizes left compared with tickets left. Only games whose top prize can still be won, and where age is known.
+  boost: { label: "Boost", value: (a) => (a.agePrior != null && a.topLeft > 0 ? a.topFactor : 0) },
 };
 
 /** Rank analysed games by a per-dollar metric; score is 0-100 relative to the best in the set. */

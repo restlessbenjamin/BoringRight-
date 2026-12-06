@@ -32,6 +32,19 @@ export function parseTopPrizesPage(html) {
   return { asOf, games };
 }
 
+/**
+ * Adds this week's claim counts to the running history, keyed by the "data as
+ * of" date. Each game is stored as [prize, claimed, total] rows. Running again
+ * in the same week overwrites that week's entry. History is what lets the pace
+ * of claims be measured later; it cannot be rebuilt after the fact.
+ */
+export function appendHistory(history, asOf, games) {
+  const out = history && typeof history === "object" && !Array.isArray(history) ? { ...history } : {};
+  if (!asOf) return out;
+  out[asOf] = Object.fromEntries(games.map((g) => [g.num, (g.tops || []).map((t) => [t.prize, t.claimed, t.total])]));
+  return out;
+}
+
 /** Reasons a prize/odds table should not be trusted. Empty array = looks right. */
 export function oddsProblems(odds, game) {
   const p = [];

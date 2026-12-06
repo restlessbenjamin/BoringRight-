@@ -2,7 +2,35 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { topPrizeFactor, analyze, rank, bestByPrize, METRICS, oddsProblems, addSoldPriors, soldEstimate, isOut, mergeTile } from "../score.js";
-import { parseTopPrizesPage } from "./lib.mjs";
+import { parseTopPrizesPage, appendHistory } from "./lib.mjs";
+import { factorRange } from "../score.js";
+
+test("boost: likely range brackets the estimate and narrows with more top prizes", () => {
+  const few = factorRange(1, 3, 0.8), many = factorRange(100, 300, 0.8);
+  assert.ok(few.lo < few.hi && many.lo < many.hi);
+  assert.ok(few.hi - few.lo > many.hi - many.lo, "3 prizes is less certain than 300");
+  const est = topPrizeFactor(1, 3, (1 + 4 * 0.8) / (3 + 4));
+  assert.ok(few.lo < est && est < few.hi, `${few.lo} ${est} ${few.hi}`);
+  assert.equal(factorRange(3, 3, 0.8), null);
+});
+
+test("boost: ranks only games whose top prize is still there, and everyday payback is below full payback", () => {
+  const all = addSoldPriors(structuredClone(data.games)).map(analyze).filter(Boolean);
+  const rows = rank(all, METRICS.boost.value);
+  assert.ok(rows.length > 10);
+  for (const r of rows) assert.ok(r.a.topLeft > 0 && r.a.topRange && r.a.topRange.lo <= r.a.topFactor + 1e-9 && r.a.topFactor <= r.a.topRange.hi + 1e-9, `${r.a.game.num}`);
+  for (const a of all) assert.ok(a.everydayRate <= a.returnRate + 1e-9 && a.everydayRate > 0.3, `${a.game.num} ${a.everydayRate}`);
+});
+
+test("history: adds a week, overwrites the same week, survives a bad file", () => {
+  const games = [{ num: 7, tops: [{ prize: 100, claimed: 1, total: 3 }] }];
+  const h1 = appendHistory({}, "Sunday, November 22, 2026", games);
+  const h2 = appendHistory(h1, "Sunday, November 29, 2026", [{ num: 7, tops: [{ prize: 100, claimed: 2, total: 3 }] }]);
+  assert.deepEqual(Object.keys(h2), ["Sunday, November 22, 2026", "Sunday, November 29, 2026"]);
+  assert.deepEqual(h2["Sunday, November 29, 2026"][7], [[100, 2, 3]]);
+  assert.equal(Object.keys(appendHistory(h2, "Sunday, November 29, 2026", games)).length, 2);
+  assert.deepEqual(Object.keys(appendHistory(null, "x", games)), ["x"]);
+});
 
 const data = JSON.parse(fs.readFileSync(new URL("../data/games.json", import.meta.url), "utf8"));
 const game = (n) => data.games.find((g) => g.num === n);
@@ -44,7 +72,7 @@ test("a game with every top prize claimed drops out of the jackpot ranking", () 
 });
 
 test("rankings are sorted and scored against the best", () => {
-  const all = data.games.map(analyze).filter(Boolean);
+  const all = addSoldPriors(structuredClone(data.games)).map(analyze).filter(Boolean);
   for (const m of Object.values(METRICS)) {
     const rows = rank(all, m.value);
     assert.equal(rows[0].score, 100);
