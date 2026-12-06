@@ -116,7 +116,9 @@
 </dialog>
 
 <script type="module">
-import { analyze, rank, bestByPrize, METRICS, oddsProblems, addSoldPriors, isOut, mergeTile } from "./score.js";
+// Bump the ?v= number whenever score.js changes. Without it a phone can pair this page with an
+// older cached score.js, and a tab that needs something new from it shows nothing.
+import { analyze, rank, bestByPrize, METRICS, oddsProblems, addSoldPriors, isOut, mergeTile } from "./score.js?v=5";
 
 const MODEL = "claude-opus-5-5";
 const SDK_URL = "https://esm.sh/@anthropic-ai/sdk@1.8.0";
@@ -264,6 +266,8 @@ function render() {
         <div class="stat" style="margin-top:6px">Top prize ${prizeName(a)} · ${oneIn(a.pTop)}</div>
         <div class="sub">Pays back about ${(a.returnRate * 100).toFixed(0)}¢ per $1 · wins ${oneIn(a.pAny)}</div>
         <div class="sub">${subLine(a)}</div>${detail(a)}</div>`).join("");
+  } else if (!METRICS[tab]) {
+    html = `<div class="card"><div class="sub"><span class="flag">This tab needs a newer copy of the app.</span> Close this browser tab and open the app again.</div></div>`;
   } else {
     const rows = rank(all, METRICS[tab].value);
     const limit = selected.size ? rows.length : 25;
