@@ -2974,6 +2974,57 @@
    }
   ]
  },
+ "1852": {
+  "overall": 3.07,
+  "source": "verified",
+  "tiers": [
+   {
+    "prize": 20,
+    "odds": 10,
+    "ticket": true
+   },
+   {
+    "prize": 30,
+    "odds": 12
+   },
+   {
+    "prize": 40,
+    "odds": 17
+   },
+   {
+    "prize": 50,
+    "odds": 21
+   },
+   {
+    "prize": 75,
+    "odds": 218
+   },
+   {
+    "prize": 100,
+    "odds": 52
+   },
+   {
+    "prize": 200,
+    "odds": 233
+   },
+   {
+    "prize": 300,
+    "odds": 333
+   },
+   {
+    "prize": 500,
+    "odds": 600
+   },
+   {
+    "prize": 1000,
+    "odds": 16000
+   },
+   {
+    "prize": 2000000,
+    "odds": 1600000
+   }
+  ]
+ },
  "1853": {
   "overall": 3.88,
   "source": "verified",
@@ -5958,6 +6009,57 @@
   ],
   "source": "verified"
  },
+ "1919": {
+  "overall": 4,
+  "source": "verified",
+  "tiers": [
+   {
+    "prize": 2,
+    "odds": 10,
+    "ticket": true
+   },
+   {
+    "prize": 3,
+    "odds": 20
+   },
+   {
+    "prize": 4,
+    "odds": 86
+   },
+   {
+    "prize": 5,
+    "odds": 33
+   },
+   {
+    "prize": 7,
+    "odds": 46
+   },
+   {
+    "prize": 10,
+    "odds": 200
+   },
+   {
+    "prize": 15,
+    "odds": 120
+   },
+   {
+    "prize": 25,
+    "odds": 52
+   },
+   {
+    "prize": 40,
+    "odds": 533
+   },
+   {
+    "prize": 50,
+    "odds": 606
+   },
+   {
+    "prize": 100,
+    "odds": 1967
+   }
+  ]
+ },
  "1921": {
   "overall": 3.9,
   "source": "verified",
@@ -6006,6 +6108,128 @@
    {
     "prize": 500000,
     "odds": 1600000
+   }
+  ]
+ },
+ "1927": {
+  "overall": 3.51,
+  "source": "verified",
+  "tiers": [
+   {
+    "prize": 5,
+    "odds": 10,
+    "ticket": true
+   },
+   {
+    "prize": 8,
+    "odds": 14
+   },
+   {
+    "prize": 10,
+    "odds": 20
+   },
+   {
+    "prize": 15,
+    "odds": 60
+   },
+   {
+    "prize": 20,
+    "odds": 34
+   },
+   {
+    "prize": 25,
+    "odds": 188
+   },
+   {
+    "prize": 30,
+    "odds": 261
+   },
+   {
+    "prize": 40,
+    "odds": 619
+   },
+   {
+    "prize": 50,
+    "odds": 369
+   },
+   {
+    "prize": 75,
+    "odds": 577
+   },
+   {
+    "prize": 100,
+    "odds": 374
+   },
+   {
+    "prize": 200,
+    "odds": 2927
+   },
+   {
+    "prize": 500,
+    "odds": 12000
+   },
+   {
+    "prize": 1000,
+    "odds": 30000
+   },
+   {
+    "prize": 400000,
+    "odds": 1600000
+   }
+  ]
+ },
+ "1929": {
+  "overall": 3.8,
+  "source": "verified",
+  "tiers": [
+   {
+    "prize": 3,
+    "odds": 10,
+    "ticket": true
+   },
+   {
+    "prize": 4,
+    "odds": 20
+   },
+   {
+    "prize": 5,
+    "odds": 33
+   },
+   {
+    "prize": 6,
+    "odds": 33
+   },
+   {
+    "prize": 10,
+    "odds": 100
+   },
+   {
+    "prize": 15,
+    "odds": 50
+   },
+   {
+    "prize": 20,
+    "odds": 82
+   },
+   {
+    "prize": 30,
+    "odds": 152
+   },
+   {
+    "prize": 50,
+    "odds": 279
+   },
+   {
+    "prize": 100,
+    "odds": 2069
+   },
+   {
+    "prize": 500,
+    "odds": 2927
+   },
+   {
+    "prize": 20027,
+    "odds": 211765
    }
   ]
  }
