@@ -191,6 +191,7 @@ const TABS = [
   ["mid", "Mid prizes", "Chance per dollar at a prize from $500 up to $99,999."],
   ["any", "Any win", "Chance per dollar that a ticket wins anything, including a free ticket."],
   ["ret", "Value", "Average payout per dollar spent. Higher loses less over time."],
+  ["boost", "Boost", "Top prizes still left compared with tickets still left. Above ×1 means prizes are being claimed more slowly than tickets are selling, so each remaining ticket is more likely to hold one than the printed odds say. This ranks the size of that edge, not the best buy."],
   ["prize", "By prize", "For each prize size, the game most likely per dollar to pay at least that much."],
   ["az", "A–Z", "Every game in name order, to look one up quickly."],
 ];
@@ -200,8 +201,16 @@ function statLine(key, a) {
   if (key === "big") return `$1M+ · ${oneIn(a.atLeast(1000000))} per ticket · ${oneIn(perSpend(a.atLeast(1000000), a.price))} per $100`;
   if (key === "mid") { const p = a.atLeast(500, 100000); return `$500–$99,999 · ${oneIn(p)} per ticket · ${oneIn(perSpend(p, a.price))} per $100`; }
   if (key === "any") return `Wins ${oneIn(a.pAny)} tickets · ${(100 / a.price).toFixed(100 % a.price ? 1 : 0)} tickets per $100`;
-  if (key === "ret") return `Pays back about ${(a.returnRate * 100).toFixed(0)}¢ per $1 · wins ${oneIn(a.pAny)}`;
+  if (key === "ret") return `Pays back about ${(a.returnRate * 100).toFixed(0)}¢ per $1 · ${(a.everydayRate * 100).toFixed(0)}¢ without the $100K+ prizes`;
+  if (key === "boost") return `×${a.topFactor.toFixed(2)} · ${pct(a.topShareLeft)} of top prizes left, ${pct(1 - a.agePrior)} typical for its age`;
   return "";
+}
+
+const pct = (x) => Math.round(x * 100) + "%";
+
+function boostLine(a) {
+  const r = a.topRange;
+  return `Top prize ${prizeName(a)} · now ${oneIn(a.pTop)} (printed ${oneIn(a.pTopPrinted)})` + (r ? ` · likely range ×${r.lo.toFixed(2)} to ×${r.hi.toFixed(2)}` : "");
 }
 
 function subLine(a) {
@@ -219,9 +228,9 @@ function detail(a) {
     <div class="sub" style="margin-top:6px">Game ${a.game.num} · overall 1 in ${a.overall ?? "?"} · <a href="https://www.galottery.com/en-us/games/scratchers/${a.game.num}.html" target="_blank" rel="noopener">galottery.com page</a></div></details>`;
 }
 
-function card(i, a, score, stat) {
+function card(i, a, score, stat, extra = "") {
   return `<div class="card ${i === 0 ? "first" : ""}"><div class="top"><span class="rank">${i + 1}</span><span class="name">${esc(a.game.name)}</span><span class="price">$${a.price}</span></div>
-    <div class="bar"><i style="width:${Math.max(score, 2)}%"></i></div><div class="stat">${stat}</div><div class="sub">${subLine(a)}</div>${detail(a)}</div>`;
+    <div class="bar"><i style="width:${Math.max(score, 2)}%"></i></div><div class="stat">${stat}</div>${extra ? `<div class="sub">${extra}</div>` : ""}<div class="sub">${subLine(a)}</div>${detail(a)}</div>`;
 }
 
 function render() {
@@ -258,7 +267,7 @@ function render() {
   } else {
     const rows = rank(all, METRICS[tab].value);
     const limit = selected.size ? rows.length : 25;
-    html = rows.slice(0, limit).map((r, i) => card(i, r.a, r.score, statLine(tab, r.a))).join("") +
+    html = rows.slice(0, limit).map((r, i) => card(i, r.a, r.score, statLine(tab, r.a), tab === "boost" ? boostLine(r.a) : "")).join("") +
       (rows.length > limit ? `<div class="sub" style="margin-top:8px">Showing the top ${limit} of ${rows.length}.</div>` : "");
     if (!rows.length) html = `<div class="card"><div class="sub">None of these games has a prize in this range still available.</div></div>`;
   }

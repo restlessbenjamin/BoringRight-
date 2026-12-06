@@ -21,7 +21,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # Carry the weekly claim history forward from the data branch (absent on the first run).
+      - name: Restore claim history
+        run: |
+          if git fetch --depth=1 origin data && git cat-file -e FETCH_HEAD:data/history.json 2>/dev/null; then
+            git show FETCH_HEAD:data/history.json > data/history.json
+          fi
       - run: node scripts/update-data.mjs
+        env:
+          KEEP_HISTORY: "1"
       - run: node --test
       # main is protected, so the refreshed data is published on its own "data"
       # branch (main plus one data commit). The app reads games.json from there.
