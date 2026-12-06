@@ -1,8 +1,8 @@
 name: Update lottery data
 
-# Georgia Lottery dates its claimed-prize counts on Sundays but has posted them as late as
-# Tuesday, so one Monday pull can miss a week. Pull Monday, Wednesday and Friday; a pull
-# that finds nothing new just republishes the same numbers.
+# Georgia Lottery dates its claimed-prize counts on Sundays but has posted them after the
+# Monday pull had already run, so one Monday pull can miss a week. Pull Monday, Wednesday
+# and Friday; a pull that finds nothing new just republishes the same numbers.
 on:
   schedule:
     - cron: "23 13 * * 1,3,5" # Mon, Wed, Fri 13:23 UTC (morning, US Eastern)
