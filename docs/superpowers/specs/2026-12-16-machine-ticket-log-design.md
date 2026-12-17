@@ -44,12 +44,18 @@ month on the current free plan. Creating it still needs the owner's yes.
 
 ## What the user does
 
-**Sign in.** Optional. Signed out, the app behaves as it does today. Saving a visit or ticket asks for an
-email address and then a code sent to it; no password. (Builder's call.)
+**Sign in.** Optional. Signed out, the app behaves as it does today. Saving a visit or ticket asks for
+email and password, then stays signed in. (Builder's call: emailed codes were the first idea, but Supabase's
+built-in email can't send codes from new free projects, only reaches the project's own team, and allowed 2
+messages an hour when checked 2026-12-16.) The owner creates his own account in the app; new sign-ups are then
+switched off until the app is ready for other people. If he is signed out when he saves, the visit stays on the
+phone as a draft and is attached to the account that next signs in, after asking.
 
 **Scan a machine.** Scan as now, then "Save to a machine". Saved machines are listed, nearest first if the
 user allows location; or add a new one: name (such as "Kroger, Main St"), optional note ("left of the
-entrance"), and location from the phone or a typed address. Two machines in one store are two machines.
+entrance"), and location from the phone or a typed address. A typed
+address is not turned into map coordinates in part one, so those machines list after the ones with a phone
+location. Two machines in one store are two machines.
 Location is requested only when the user taps for it.
 
 Saving asks "Did you get the whole screen?", defaulting to yes. Only a whole-screen scan can say a game is
@@ -67,10 +73,14 @@ the visit, marked as typed in. After saving, the next scan starts a fresh list, 
 **Log tickets.** From a machine, tap games from its latest scan and set how many; or photograph the
 tickets, and the app reads game, pack and ticket number from the printed front or back for the user to
 confirm. Any other game can be found by name. A ticket can be logged with no machine. Price and time fill
-in by themselves and can be changed.
+in by themselves and can be changed. A "free ticket" switch logs one claimed from an earlier win at $0.
+
+Photo logging is built last, and only against sample photos of real tickets, because the pack and ticket
+number must be told apart from the validation code. Tapping games works without it.
 
 **Enter results.** "Waiting on a result" lists unscratched tickets with [Lost] and [Won $__], plus "Won a
-free ticket", which counts as a win worth the ticket's price. Results can be corrected; tickets, scans and
+free ticket". Totals count cash only: a free-ticket win adds $0, its replacement costs $0, and whatever
+the replacement wins counts in full, so nothing is counted twice. (Builder's call.) Results can be corrected; tickets, scans and
 machines can be deleted after a confirmation. Deleting a machine keeps its tickets, without a machine.
 
 **Totals.** Spent, won and net: overall, by month, by game and by machine. Tickets still waiting are shown
@@ -85,7 +95,10 @@ rows; the key in the public page grants nothing more.
 - **machines:** name, note, address, latitude and longitude, created time.
 - **scans:** machine, time, whole screen or partial, number of photos.
 - **scan games:** scan, game number, name and price at that time, available / sold out / error, tickets
-  left when shown, read from photo or typed in. Tiles that match no known game are kept by name.
+  left when shown, read from photo or typed in. Each tile is its own row, even when one game fills several,
+  because merged counts would spoil later ticket-speed figures. The ranking keeps using one merged entry per
+  game, as today. The photo instructions change to report every tile; overlapping photos of one screen may
+  repeat a tile, so each row also records which photo it came from. Tiles that match no known game are kept by name.
 - **tickets:** machine (optional), game number, name, price, bought time, pack and ticket number when known,
   result (waiting / lost / won), amount, free-ticket flag, result time, and a copy of the game's prize table
   and top-prize counts at purchase. That copy is what makes a fair luck comparison possible later, because
@@ -95,8 +108,11 @@ The same game, pack and ticket number cannot be logged twice by one person; the 
 Photos are not stored. Ticket reading must ignore barcodes and any scratch-off validation code.
 
 ## When things go wrong
-- No signal: the save is kept on the phone, shown as "not saved online yet", and retried. Each save has its
-  own id, so a retry never makes duplicates.
+- No signal: the phone keeps a copy of the person's machines, latest scans and tickets, so they can be viewed,
+  logged and marked offline once signed in. (Reading a photo still needs a connection.) Signing out clears
+  that copy, after a warning if anything is unsent. The save is kept on the phone, shown as "not saved online yet", and retried. Each save has its
+  own id, so a retry never makes duplicates, and saves go up in the order they were made. If two devices
+  change the same record, the latest change wins.
 - Unreadable ticket photo: say so and fall back to picking the game.
 - Location refused: type an address or leave it blank.
 - Free-plan databases are paused when idle. The existing three-times-a-week GitHub job makes one harmless
@@ -104,7 +120,7 @@ Photos are not stored. Ticket reading must ignore barcodes and any scratch-off v
 - The free plan should not be relied on for backups, so the export button is the backup for now.
 
 ## Before anyone else signs up (not part one)
-A proper email sender for login codes, account deletion, a privacy notice, paid-plan backups, and a check
+A proper email sender to confirm addresses and reset passwords, account deletion, a privacy notice, paid-plan backups, and a check
 of the lottery's website terms on using its data and images.
 
 ## Testing
