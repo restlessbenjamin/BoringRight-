@@ -80,6 +80,20 @@
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 18px; width: min(92vw, 480px); margin: auto; }
   dialog::backdrop { background: rgba(0,0,0,.6); }
   dialog p { font-size: 14px; color: var(--dim); margin: 8px 0; }
+  .field { display: block; margin-top: 10px; }
+  .field > span { display: block; font-size: 13px; color: var(--dim); margin-bottom: 4px; }
+  .field input, select { font: inherit; width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .check { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+  .check input { width: 20px; height: 20px; flex: none; }
+  input.amount { width: 92px; }
+  button.machine { display: block; width: 100%; text-align: left; }
+  button.machine > span { display: flex; }
+  .step { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .step .name { flex: 1; min-width: 0; }
+  .step b { min-width: 20px; text-align: center; }
+  .step button { min-width: 44px; min-height: 44px; }
+  .savebar { position: sticky; bottom: 0; padding: 12px 0; background: var(--bg); }
+  [hidden] { display: none !important; }
   .foot { font-size: 12px; color: var(--dim); margin-top: 22px; }
 </style>
 </head>
@@ -90,8 +104,11 @@
       <h1>GA Scratch-Off Analyzer</h1>
       <div class="asof" id="asof">Loading…</div>
     </div>
-    <button id="openSettings" aria-label="Settings">Settings</button>
+    <div class="row" style="flex-wrap:nowrap"><button id="openLog">My log</button><button id="openSettings" aria-label="Settings">Settings</button></div>
   </header>
+
+  <div id="logView" hidden></div>
+  <div id="oddsView">
 
   <section class="panel">
     <div class="scanbtns">
@@ -107,6 +124,7 @@
       <div class="chips" id="chips"></div>
       <div class="row" style="margin-top:8px"><button class="ghost" id="clear">Clear list</button></div>
     </details>
+    <div class="row" id="saveRow" style="margin-top:12px" hidden><button id="saveVisit">Save to a machine</button></div>
   </section>
 
   <h2 id="scope"></h2>
@@ -118,6 +136,7 @@
   <div id="results"></div>
 
   <p class="foot">Every scratch-off returns less than it costs on average. Top-prize odds here are estimates: printed odds scaled by the share of top prizes left against the estimated share of tickets left. The lottery does not publish how many tickets remain unsold, so that share is estimated from each game's own claims blended with how far along games with a similar start date are. Source: galottery.com.</p>
+  </div>
 </main>
 
 <dialog id="settings">
@@ -135,6 +154,8 @@
 // older cached score.js, and a tab that needs something new from it shows nothing.
 import { analyze, rank, bestByPrize, METRICS, oddsProblems, addSoldPriors, isOut, mergeTile, standouts } from "./score.js?v=6";
 
+import { createLog } from "./logui.js?v=1";
+
 const MODEL = "claude-opus-5-5";
 const SDK_URL = "https://esm.sh/@anthropic-ai/sdk@1.8.0";
 const $ = (id) => document.getElementById(id);
@@ -150,6 +171,9 @@ let DATA = null;
 let DATA_BASE = "data/";
 let GAMES = new Map();
 let selected = new Map(store.get("selected", [])); // num -> { soldOut, error, left }
+// Everything read since the last save or clear, one entry per tile, for saving to a machine.
+const noVisit = () => ({ tiles: [], photos: 0, failed: false, at: null });
+let visit = store.get("visit", null) || noVisit();
 let tab = store.get("tab", "jackpot");
 let maxPrice = store.get("maxPrice", 0);
 
@@ -182,7 +206,7 @@ async function load() {
 }
 
 // ---------- rendering ----------
-function saveSel() { store.set("selected", [...selected]); }
+function saveSel() { store.set("selected", [...selected]); store.set("visit", visit); }
 
 function renderChips() {
   $("chips").innerHTML = [...selected].map(([n, s]) => {
@@ -190,6 +214,7 @@ function renderChips() {
     return `<span class="chip ${isOut(s) ? "out" : ""}">${esc(g.name)} <b>$${g.price}</b>${s.left > 0 ? ` <small>${s.left} left</small>` : ""}${s.error ? " <small>error</small>" : s.soldOut ? " <small>sold out</small>" : ""}<button data-rm="${n}" aria-label="Remove ${esc(g.name)}">×</button></span>`;
   }).join("");
   $("selBox").hidden = selected.size === 0;
+  $("saveRow").hidden = selected.size === 0 && !visit.tiles.length;
   const vals = [...selected.values()];
   const sold = vals.filter((x) => x.soldOut && !x.error).length;
   const err = vals.filter((x) => x.error).length;
@@ -346,15 +371,45 @@ $("search").addEventListener("input", () => {
 document.addEventListener("click", (e) => {
   const t = e.target.closest("button");
   if (!t) return;
-  if (t.dataset.add) { selected.set(+t.dataset.add, {}); $("search").value = ""; $("suggest").hidden = true; }
-  else if (t.dataset.rm) selected.delete(+t.dataset.rm);
+  if (t.dataset.add) { selected.set(+t.dataset.add, {}); visit.tiles.push(typedTile(+t.dataset.add)); visit.at ??= new Date().toISOString(); $("search").value = ""; $("suggest").hidden = true; }
+  else if (t.dataset.rm) { selected.delete(+t.dataset.rm); visit.tiles = visit.tiles.filter((x) => x.game_num !== +t.dataset.rm); }
   else if (t.dataset.tab) { tab = t.dataset.tab; store.set("tab", tab); }
   else if (t.dataset.max != null) { maxPrice = +t.dataset.max; store.set("maxPrice", maxPrice); }
-  else if (t.id === "clear") { selected.clear(); $("thumbs").innerHTML = ""; }
+  else if (t.id === "clear") clearVisit();
   else return;
   saveSel();
   render();
 });
+
+// ---------- machine and ticket log ----------
+function typedTile(num) {
+  const g = GAMES.get(num);
+  return { game_num: num, name: g.name, price: g.price, status: "available", tickets_left: null, source: "typed", photo_index: null };
+}
+function clearVisit() { selected.clear(); visit = noVisit(); $("thumbs").innerHTML = ""; }
+function show(view) {
+  $("logView").hidden = view !== "log";
+  $("oddsView").hidden = view === "log";
+  $("openLog").textContent = view === "log" ? "Odds" : "My log";
+  scrollTo(0, 0);
+}
+const log = createLog({
+  el: $("logView"), store, show,
+  games: () => GAMES,
+  visit() {
+    // A list made before tiles were kept: count each game as one tile.
+    for (const [n, s] of selected)
+      if (!visit.tiles.some((x) => x.game_num === n))
+        visit.tiles.push({ ...typedTile(n), status: s.error ? "error" : s.soldOut ? "sold_out" : "available", tickets_left: s.left > 0 ? s.left : null });
+    return visit;
+  },
+  clearVisit() { clearVisit(); saveSel(); render(); status("Saved. Photograph the next machine screen, or add games by name below."); },
+  // The odds as they stood at purchase: retired games disappear from the lottery's list.
+  snapshot(num) { const g = GAMES.get(num); return g ? { asOf: DATA.asOf, launch: g.launch, odds: g.odds, tops: g.tops } : null; },
+});
+$("openLog").onclick = () => { const open = $("logView").hidden; show(open ? "log" : "odds"); if (open) log.open(); };
+$("saveVisit").onclick = () => { show("log"); log.save(); };
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 
 // ---------- settings ----------
 $("openSettings").onclick = () => { $("key").value = store.get("apiKey", ""); $("settings").showModal(); };
@@ -457,7 +512,7 @@ const TICKET_SCHEMA = {
 
 async function readMachine(img) {
   const list = [...GAMES.values()].map((g) => `${g.num} | ${g.name} | $${g.price}`).join("\n");
-  const system = "You read photos of Georgia Lottery scratch-off vending machine screens. Each tile on the screen shows one ticket's artwork with its price in a round badge. Report every ticket tile you can see, including partly visible ones you can still identify, and match each to a game in the supplied list using both the name and the price. The artwork is stylised, so match on meaning rather than exact spelling: for example '100X The Money' on a $20 tile is '100x The Money', and any 'Billionaire Club' presentation such as 'Billionaire Riches' is the Billionaire Club Series game. Tiles that cannot be bought are usually greyed or dimmed with a label across the artwork: a SOLD OUT label means status sold_out; an ERROR label, or any other label saying the ticket can't be bought right now (OUT OF ORDER, UNAVAILABLE, a red warning badge), means status error. Still identify and report those tiles; a dimmed tile's name and price are often faint but readable. Any tile without such a label is available. If the same game appears on more than one tile, report it once, preferring a tile that is available. Use game_number 0 only when no listed game fits.";
+  const system = "You read photos of Georgia Lottery scratch-off vending machine screens. Each tile on the screen shows one ticket's artwork with its price in a round badge. Report every ticket tile you can see, including partly visible ones you can still identify, and match each to a game in the supplied list using both the name and the price. The artwork is stylised, so match on meaning rather than exact spelling: for example '100X The Money' on a $20 tile is '100x The Money', and any 'Billionaire Club' presentation such as 'Billionaire Riches' is the Billionaire Club Series game. Tiles that cannot be bought are usually greyed or dimmed with a label across the artwork: a SOLD OUT label means status sold_out; an ERROR label, or any other label saying the ticket can't be bought right now (OUT OF ORDER, UNAVAILABLE, a red warning badge), means status error. Still identify and report those tiles; a dimmed tile's name and price are often faint but readable. Any tile without such a label is available. Report every tile separately, in reading order: if the same game appears on more than one tile, list it once for each tile, each with its own status and tickets left. Use game_number 0 only when no listed game fits.";
   const out = await askJson(
     [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: img.data } },
      { type: "text", text: `Active games (number | name | price):\n${list}\n\nList the tickets visible on this machine screen.` }],
@@ -516,8 +571,13 @@ async function scan(files) {
     try {
       const img = await toJpegBase64(files[i]);
       $("thumbs").insertAdjacentHTML("beforeend", `<img src="${img.url}" alt="Scanned photo">`);
-      for (const t of await readMachine(img)) {
+      const found = await readMachine(img);
+      visit.photos++;
+      visit.at ??= new Date().toISOString();
+      for (const t of found) {
         const g = GAMES.get(t.game_number);
+        visit.tiles.push({ game_num: g?.num ?? null, name: g?.name ?? (t.name_on_screen.trim() || "Unknown game"), price: g?.price ?? t.price,
+          status: t.status, tickets_left: t.tickets_left >= 0 ? t.tickets_left : null, source: "photo", photo_index: visit.photos });
         if (!g) { unknown.push(`${t.name_on_screen} ($${t.price})`); continue; }
         const prev = selected.get(g.num);
         if (!prev) added++;
@@ -527,6 +587,7 @@ async function scan(files) {
       saveSel();
       render();
     } catch (e) {
+      visit.failed = true;
       failed.push(`Photo ${i + 1}: ${explain(e)}`);
       if (!store.get("apiKey", "")) break; // every photo would fail the same way
     }
