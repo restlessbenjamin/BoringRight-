@@ -10,10 +10,11 @@ const forInput = (d) => new Date(d - d.getTimezoneOffset() * 60000).toISOString(
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const price = (t) => (t.price == null ? "" : ` <span class="price">${cash(Number(t.price))}</span>`);
 const newest = (xs, k) => [...xs].sort((a, b) => Date.parse(b[k]) - Date.parse(a[k]));
+const GOT_IT = "Got it. This spot is saved with the machine.";
 const keyOf = (g) => String(g.game_num ?? "name:" + g.name);
 
 /**
- * app: { el, store, show(view), games() -> Map, visit() -> { tiles, photos, failed, at }, clearVisit(), snapshot(num) }
+ * app: { el, store, show(view), games() -> Map, visit() -> { tiles, photos, failed, at }, clearVisit(), busy(), snapshot(num), storage }
  */
 export function createLog(app) {
   const { el, store } = app;
@@ -25,7 +26,7 @@ export function createLog(app) {
   let qty = new Map();  // log form: key -> { game, n }
   let note = "";
 
-  const sync = createSync({ storage: localStorage, remote, onChange: () => softRender() });
+  const sync = createSync({ storage: app.storage, remote, onChange: () => softRender() });
   sync.setUser(me?.id);
 
   const byId = (table, id) => sync.all(table).find((r) => r.id === id);
@@ -57,7 +58,7 @@ export function createLog(app) {
     const bad = sync.failed(), bits = [];
     if (sync.pending()) bits.push(`<span class="flag">${plural(sync.pending(), "change")} not saved online yet</span>`);
     if (!online && sync.pending()) bits.push(`<button class="ghost" data-do="signin">Sign in again</button>`);
-    if (bad.length) bits.push(`<span class="flag">${plural(bad.length, "change")} refused: ${esc(bad[0].message)}</span> <button class="ghost" data-do="retry">Try again</button>`);
+    if (bad.length) bits.push(`<span class="flag">${plural(bad.length, "change")} refused: ${esc(bad[0].message)}</span> <button class="ghost" data-do="retry">Try again</button><button class="ghost" data-do="discard">Discard</button>`);
     return bits.join(" ");
   }
 
@@ -100,7 +101,7 @@ export function createLog(app) {
       ${field("Note (optional)", `<input id="m-note" type="text" placeholder="Left of the entrance" value="${esc(m.note)}">`)}
       ${field("Address (optional)", `<input id="m-address" type="text" value="${esc(m.address)}">`)}
       <div class="row" style="margin-top:8px"><button data-do="locate">I'm at the machine: use my location</button></div>
-      <div class="sub" id="spot">${m.lat != null ? "Location saved." : ""}</div>`;
+      <div class="sub" id="spot">${spot ? GOT_IT : m.lat != null ? "Location saved." : ""}</div>`;
   }
 
   function waitingCard(t, names) {
@@ -127,7 +128,7 @@ export function createLog(app) {
 
     home() {
       const tickets = sync.all("tickets"), machines = sortByDistance(sync.all("machines"), here);
-      const names = new Map(machines.map((m) => [m.id, m.name]));
+      const names = new Map(machines.map((m) => [m.id, m.name + (m.note ? ` (${m.note})` : "")]));
       const waiting = newest(tickets.filter((t) => t.result === "waiting"), "bought_at");
       const done = newest(tickets.filter((t) => t.result !== "waiting"), "bought_at");
       const bySpend = (fn, label) => groupTotals(tickets, fn).sort((a, b) => b.spent - a.spent).map((g) => ({ ...g, label: label(g.key) }));
@@ -233,7 +234,7 @@ export function createLog(app) {
   }
   function when(id) {
     const d = new Date(val(id));
-    if (isNaN(d)) throw new Error("Enter the date and time it was bought.");
+    if (isNaN(d) || d.getFullYear() < 2000 || d > Date.now() + 864e5) throw new Error("Check the date and time it was bought.");
     return d.toISOString();
   }
   function readMachine(old = {}) {
@@ -276,7 +277,7 @@ export function createLog(app) {
     sync.setUser(me.id);
     go(then);
     if (!(await sync.pull())) say("Could not download your log just now. It will try again next time.");
-    else if (then === "save" && !typing()) render(); // now the machine list is here
+    else if (then === "save" && !typing()) render({ repick: true }); // now the machine list is here
   }
 
   const ask = (what) => confirm(`${what} This cannot be undone.`);
@@ -306,6 +307,7 @@ export function createLog(app) {
       await auth.signOut();
     },
     retry() { sync.retryFailed(); send(); },
+    discard() { if (ask("Throw away the refused changes?")) sync.discardFailed(); },
 
     machine: (b) => go("machine", { id: b.dataset.id }),
     newmachine() { spot = null; go("editmachine"); },
@@ -314,9 +316,9 @@ export function createLog(app) {
     async locate() {
       const tell = (msg) => { const s = el.querySelector("#spot"); if (s) s.textContent = msg; };
       tell("Finding you…");
-      try { spot = await position(); tell("Got it. This spot is saved with the machine."); } catch (e) { tell(e.message); }
+      try { spot = await position(); tell(GOT_IT); } catch (e) { tell(e.message); }
     },
-    async nearest() { here = await position(); view.machine = null; render(); },
+    async nearest() { here = await position(); view.machine = null; render({ repick: true }); },
     savemachine() {
       const m = sync.put("machines", readMachine(view.id ? byId("machines", view.id) : {}));
       go("machine", { id: m.id });
@@ -335,12 +337,16 @@ export function createLog(app) {
       send();
     },
     savevisit() {
+      if (app.busy()) throw new Error("Still reading photos. Save once they are done.");
       const v = app.visit();
       if (!v.tiles.length) throw new Error("There is nothing to save yet. Scan a machine first.");
       const picked = val("pick-machine");
-      const machine_id = picked === "new" ? sync.put("machines", readMachine()).id : picked;
-      const scan = sync.put("scans", { machine_id, scanned_at: v.at || new Date().toISOString(), whole_screen: ticked("whole"), photo_count: v.photos });
-      sync.put("scan_tiles", v.tiles.map((t) => ({ ...t, scan_id: scan.id })));
+      const machine_id = picked === "new" ? crypto.randomUUID() : picked, scan_id = crypto.randomUUID();
+      sync.putAll([
+        ...(picked === "new" ? [["machines", { ...readMachine(), id: machine_id }]] : []),
+        ["scans", { id: scan_id, machine_id, scanned_at: v.at || new Date().toISOString(), whole_screen: ticked("whole"), photo_count: v.photos }],
+        ["scan_tiles", v.tiles.map((t) => ({ ...t, scan_id }))],
+      ]);
       app.clearVisit();
       store.del("scanFor");
       go("machine", { id: machine_id });
@@ -380,6 +386,7 @@ export function createLog(app) {
         won_amount: won && val("t-won") ? amount(val("t-won"), "what it won") : 0, won_free_ticket: won && ticked("t-wonfree"),
         result_at: result === "waiting" ? null : old.result === result ? old.result_at : new Date().toISOString(),
       };
+      if (!won && (Number(val("t-won")) !== 0 || ticked("t-wonfree"))) throw new Error("This has a win entered. Set the result to Won, or clear the win.");
       if (won && !t.won_amount && !t.won_free_ticket) throw new Error("Enter what it won, or tick the free ticket box.");
       const same = (o) => o.id !== t.id && o.game_num === t.game_num && o.pack === t.pack && o.ticket_no === t.ticket_no;
       if (t.pack && t.ticket_no && sync.all("tickets").some(same)) throw new Error("That ticket is already in your log.");
@@ -395,15 +402,15 @@ export function createLog(app) {
     },
 
     async export() {
-      const machines = sync.all("machines"), names = new Map(machines.map((m) => [m.id, m.name])), scans = new Map(sync.all("scans").map((s) => [s.id, s]));
+      const machines = sync.all("machines"), names = new Map(machines.map((m) => [m.id, m.name + (m.note ? ` (${m.note})` : "")])), scans = new Map(sync.all("scans").map((s) => [s.id, s]));
       const tiles = sync.all("scan_tiles").map((t) => {
         const s = scans.get(t.scan_id) || {};
-        return { ...t, scanned_at: s.scanned_at, whole_screen: s.whole_screen, machine: names.get(s.machine_id) };
+        return { ...t, scanned_at: s.scanned_at, whole_screen: s.whole_screen, photo_count: s.photo_count, machine: names.get(s.machine_id) };
       });
       const tickets = sync.all("tickets").map((t) => ({ ...t, machine: names.get(t.machine_id) }));
       const files = {
         machines: toCsv(machines, ["name", "note", "address", "lat", "lng", "created_at"]),
-        scans: toCsv(newest(tiles, "scanned_at"), ["scanned_at", "machine", "whole_screen", "game_num", "name", "price", "status", "tickets_left", "source"]),
+        scans: toCsv(newest(tiles, "scanned_at"), ["scanned_at", "machine", "whole_screen", "photo_count", "photo_index", "game_num", "name", "price", "status", "tickets_left", "source", "scan_id"]),
         tickets: toCsv(newest(tickets, "bought_at"), ["bought_at", "machine", "game_num", "name", "price", "was_free", "pack", "ticket_no", "result", "won_amount", "won_free_ticket", "result_at"]),
       };
       for (const [name, text] of Object.entries(files)) {
@@ -417,7 +424,25 @@ export function createLog(app) {
     },
   };
 
-  function render() {
+  // Drawing the same screen again keeps whatever the person has typed, ticked or picked on it.
+  let drawn = null;
+  function render({ repick = false } = {}) {
+    const kept = drawn === view ? [...el.querySelectorAll("input[id], select[id]")].filter((i) => i.type !== "search" && i.type !== "password") : [];
+    // Let the machine choice move to the nearest, unless a new machine is being typed in.
+    const skip = repick && !(val("pick-machine") === "new" && val("m-name")) ? "pick-machine" : null;
+    draw();
+    drawn = view;
+    for (const i of kept) {
+      const n = i.id !== skip && el.querySelector("#" + CSS.escape(i.id));
+      if (!n) continue;
+      if (i.type === "checkbox") n.checked = i.checked;
+      else if (n.tagName !== "SELECT" || [...n.options].some((o) => o.value === i.value)) n.value = i.value;
+    }
+    const pick = el.querySelector("#pick-machine");
+    if (pick) el.querySelector("#new-machine").hidden = pick.value !== "new";
+  }
+
+  function draw() {
     if (!me && view.name !== "signin") view = { name: "signin", then: view.name === "save" ? "save" : "home" };
     el.innerHTML = `<div id="logBar" class="sub">${syncBar()}</div>${screens[view.name]()}<div id="logNote" class="status err" role="status">${esc(note)}</div>`;
   }
@@ -451,6 +476,8 @@ export function createLog(app) {
     } catch {} // no signal: the phone's copy still works
   }
   window.addEventListener("online", connect);
+  // Someone signed in or out in another tab: start over rather than show the wrong person's log.
+  window.addEventListener("storage", (e) => { if (e.key === "logUser" && store.get("logUser", null)?.id !== me?.id) location.reload(); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) connect(); });
   connect();
 

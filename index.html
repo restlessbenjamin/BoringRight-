@@ -104,7 +104,7 @@
       <h1>GA Scratch-Off Analyzer</h1>
       <div class="asof" id="asof">Loading…</div>
     </div>
-    <div class="row" style="flex-wrap:nowrap"><button id="openLog">My log</button><button id="openSettings" aria-label="Settings">Settings</button></div>
+    <div class="row" style="flex-wrap:nowrap"><button id="openLog" hidden>My log</button><button id="openSettings" aria-label="Settings">Settings</button></div>
   </header>
 
   <div id="logView" hidden></div>
@@ -122,9 +122,8 @@
     <details id="selBox" hidden>
       <summary id="selSummary"></summary>
       <div class="chips" id="chips"></div>
-      <div class="row" style="margin-top:8px"><button class="ghost" id="clear">Clear list</button></div>
     </details>
-    <div class="row" id="saveRow" style="margin-top:12px" hidden><button id="saveVisit">Save to a machine</button></div>
+    <div class="row" id="saveRow" style="margin-top:12px" hidden><button id="saveVisit">Save to a machine</button><button class="ghost" id="clear">Clear list</button></div>
   </section>
 
   <h2 id="scope"></h2>
@@ -154,7 +153,6 @@
 // older cached score.js, and a tab that needs something new from it shows nothing.
 import { analyze, rank, bestByPrize, METRICS, oddsProblems, addSoldPriors, isOut, mergeTile, standouts } from "./score.js?v=6";
 
-import { createLog } from "./logui.js?v=1";
 
 const MODEL = "claude-opus-5-5";
 const SDK_URL = "https://esm.sh/@anthropic-ai/sdk@1.8.0";
@@ -174,6 +172,7 @@ let selected = new Map(store.get("selected", [])); // num -> { soldOut, error, l
 // Everything read since the last save or clear, one entry per tile, for saving to a machine.
 const noVisit = () => ({ tiles: [], photos: 0, failed: false, at: null });
 let visit = store.get("visit", null) || noVisit();
+let scanning = 0; // photos still being read: saving or clearing now would split one machine in two
 let tab = store.get("tab", "jackpot");
 let maxPrice = store.get("maxPrice", 0);
 
@@ -215,6 +214,8 @@ function renderChips() {
   }).join("");
   $("selBox").hidden = selected.size === 0;
   $("saveRow").hidden = selected.size === 0 && !visit.tiles.length;
+  $("saveVisit").hidden = !log;
+  $("saveVisit").disabled = $("clear").disabled = scanning > 0;
   const vals = [...selected.values()];
   const sold = vals.filter((x) => x.soldOut && !x.error).length;
   const err = vals.filter((x) => x.error).length;
@@ -372,7 +373,7 @@ document.addEventListener("click", (e) => {
   const t = e.target.closest("button");
   if (!t) return;
   if (t.dataset.add) { selected.set(+t.dataset.add, {}); visit.tiles.push(typedTile(+t.dataset.add)); visit.at ??= new Date().toISOString(); $("search").value = ""; $("suggest").hidden = true; }
-  else if (t.dataset.rm) { selected.delete(+t.dataset.rm); visit.tiles = visit.tiles.filter((x) => x.game_num !== +t.dataset.rm); }
+  else if (t.dataset.rm) { selected.delete(+t.dataset.rm); visit.tiles = visit.tiles.filter((x) => x.game_num !== +t.dataset.rm); if (!visit.tiles.length && !selected.size) visit = noVisit(); }
   else if (t.dataset.tab) { tab = t.dataset.tab; store.set("tab", tab); }
   else if (t.dataset.max != null) { maxPrice = +t.dataset.max; store.set("maxPrice", maxPrice); }
   else if (t.id === "clear") clearVisit();
@@ -393,8 +394,12 @@ function show(view) {
   $("openLog").textContent = view === "log" ? "Odds" : "My log";
   scrollTo(0, 0);
 }
-const log = createLog({
-  el: $("logView"), store, show,
+// A browser that blocks site storage still gets the analyzer; only saving to the log fails, with a message.
+const phone = (() => { try { localStorage.getItem("x"); return localStorage; } catch { return { getItem: () => null, setItem() { throw new Error("blocked"); }, removeItem() {} }; } })();
+let log = null; // loaded on its own, so a problem in it never stops the odds
+const logApp = {
+  el: $("logView"), store, show, storage: phone,
+  busy: () => scanning > 0,
   games: () => GAMES,
   visit() {
     // A list made before tiles were kept: count each game as one tile.
@@ -406,7 +411,8 @@ const log = createLog({
   clearVisit() { clearVisit(); saveSel(); render(); status("Saved. Photograph the next machine screen, or add games by name below."); },
   // The odds as they stood at purchase: retired games disappear from the lottery's list.
   snapshot(num) { const g = GAMES.get(num); return g ? { asOf: DATA.asOf, launch: g.launch, odds: g.odds, tops: g.tops } : null; },
-});
+};
+import("./logui.js?v=1").then((m) => { log = m.createLog(logApp); $("openLog").hidden = false; render(); }).catch((e) => console.warn("Log unavailable", e));
 $("openLog").onclick = () => { const open = $("logView").hidden; show(open ? "log" : "odds"); if (open) log.open(); };
 $("saveVisit").onclick = () => { show("log"); log.save(); };
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
@@ -562,6 +568,14 @@ async function readOddsTable(g) {
 async function scan(files) {
   if (!DATA) return;
   if (!files.length) { status("No photo was received from the picker. Try again, or use Take photo.", true); return; }
+  const old = visit.at && Date.now() - Date.parse(visit.at) > 3 * 3600e3;
+  if (old && confirm("The list on screen is from an earlier visit. Start a new list for this machine?")) clearVisit();
+  scanning++;
+  visit.failed = false;
+  try { await readPhotos(files); } finally { scanning--; render(); }
+}
+
+async function readPhotos(files) {
   let added = 0;
   const seen = new Set(); // games already read in this scan: duplicate tiles merge, earlier scans get replaced
   const unknown = [];
@@ -573,7 +587,7 @@ async function scan(files) {
       $("thumbs").insertAdjacentHTML("beforeend", `<img src="${img.url}" alt="Scanned photo">`);
       const found = await readMachine(img);
       visit.photos++;
-      visit.at ??= new Date().toISOString();
+      visit.at = new Date().toISOString();
       for (const t of found) {
         const g = GAMES.get(t.game_number);
         visit.tiles.push({ game_num: g?.num ?? null, name: g?.name ?? (t.name_on_screen.trim() || "Unknown game"), price: g?.price ?? t.price,

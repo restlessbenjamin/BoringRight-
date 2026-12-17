@@ -4,7 +4,7 @@ import { createSync } from "../sync.js";
 
 function setup() {
   const mem = new Map();
-  const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => { if (storage.full) throw new Error("quota"); mem.set(k, v); }, removeItem: (k) => mem.delete(k) };
+  const storage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => { if (storage.full && v.length > (mem.get(k) ?? "").length) throw new Error("quota"); mem.set(k, v); }, removeItem: (k) => mem.delete(k) };
   const db = { machines: new Map(), scans: new Map(), scan_tiles: new Map(), tickets: new Map() };
   const calls = [];
   const remote = {
@@ -173,4 +173,69 @@ test("sync: clear wipes this person's copy from the phone", async () => {
   s.clear();
   assert.equal(s.all("tickets").length, 0);
   assert.ok(![...mem.values()].some((v) => v.includes("ann")));
+});
+
+test("sync: fixing or deleting one ticket of a refused batch keeps the others", async () => {
+  const { s, remote, db } = setup();
+  remote.reject = () => new Error("bad date");
+  s.put("tickets", [{ id: "1" }, { id: "2" }, { id: "3" }]);
+  await s.flush();
+  s.put("tickets", { id: "1", name: "fixed" });
+  s.remove("tickets", "2");
+  assert.deepEqual(s.all("tickets").map((t) => t.id).sort(), ["1", "3"]);
+  assert.equal(s.failed().length, 1);
+  remote.reject = () => null;
+  s.retryFailed();
+  await s.flush();
+  assert.deepEqual([...db.tickets.keys()].sort(), ["1", "3"]);
+});
+
+test("sync: signing out during a send leaves nothing on the phone", async () => {
+  const { s, mem } = setup();
+  s.put("tickets", { id: "t" });
+  const sending = s.flush(), pulling = s.pull();
+  await null;
+  s.clear();
+  s.setUser(null);
+  await Promise.all([sending, pulling]);
+  assert.ok(![...mem.values()].some((v) => v.includes("ann")), [...mem].join());
+});
+
+test("sync: an edit always counts as newer than the row it changes", async () => {
+  const ahead = "2099-01-01T00:00:00.000Z";
+  const mem = new Map();
+  const c = createSync({ storage: { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) }, now: () => "2026-12-17T00:00:00.000Z",
+    remote: { upsert: async () => {}, list: async (t) => (t === "machines" ? [{ id: "m", updated_at: ahead }] : []) } });
+  c.setUser("ann");
+  await c.pull();
+  assert.ok(Date.parse(c.put("machines", { id: "m", name: "x" }).updated_at) > Date.parse(ahead));
+});
+
+test("sync: a refused change does not block the queue even when the phone is full", async () => {
+  const { s, remote, db, storage } = setup();
+  remote.reject = (t, rows) => (rows[0].id === "bad" ? new Error("no") : null);
+  s.put("tickets", { id: "bad" });
+  s.put("tickets", { id: "good" });
+  storage.full = true;
+  await s.flush();
+  assert.ok(db.tickets.has("good"));
+  assert.equal(s.failed().length, 1);
+});
+
+test("sync: changes saved together are all kept or none", () => {
+  const { s, storage } = setup();
+  s.putAll([["machines", { id: "m" }], ["scans", { id: "s", machine_id: "m" }]]);
+  assert.equal(s.pending(), 2);
+  storage.full = true;
+  assert.throws(() => s.putAll([["machines", { id: "n" }], ["scans", { id: "z", machine_id: "n" }]]), /storage/i);
+  assert.equal(s.all("machines").length, 1);
+});
+
+test("sync: refused changes can be thrown away", async () => {
+  const { s, remote } = setup();
+  remote.reject = () => new Error("no");
+  s.put("scans", { id: "s" });
+  await s.flush();
+  s.discardFailed();
+  assert.deepEqual([s.failed().length, s.all("scans").length], [0, 0]);
 });

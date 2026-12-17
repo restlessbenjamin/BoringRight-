@@ -1,12 +1,6 @@
 // Rules for the machine and ticket log: no page, no network, so they can be tested on their own.
 
-const gameKey = (t) => t.game_num ?? "name:" + String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "");
-
-function gamesIn(tiles) {
-  const out = new Map();
-  for (const t of tiles) if (!out.has(gameKey(t))) out.set(gameKey(t), t);
-  return out;
-}
+const nameKey = (t) => String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "") + "|" + Number(t.price || 0);
 
 /**
  * What changed at one machine on its latest scan. `scans` are all of that machine's scans.
@@ -17,7 +11,14 @@ export function visitDiff(scans, tiles) {
   const ordered = [...scans].sort((a, b) => Date.parse(a.scanned_at) - Date.parse(b.scanned_at));
   const latest = ordered.pop();
   if (!latest || !ordered.length) return { fresh: [], gone: [], notSeen: [] };
-  const of = (s) => gamesIn(tiles.filter((t) => t.scan_id === s.id));
+  // A game that has left the lottery's list is read without a number; its name and price still tie it to earlier scans.
+  const numbers = new Map(tiles.filter((t) => t.game_num != null).map((t) => [nameKey(t), t.game_num]));
+  const gameKey = (t) => t.game_num ?? numbers.get(nameKey(t)) ?? nameKey(t);
+  const of = (s) => {
+    const out = new Map();
+    for (const t of tiles) if (t.scan_id === s.id && !out.has(gameKey(t))) out.set(gameKey(t), t);
+    return out;
+  };
   let before = new Map(), complete = false;
   for (const s of ordered) {
     if (s.whole_screen) { before = of(s); complete = true; }

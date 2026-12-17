@@ -71,3 +71,11 @@ test("distance: nearest first, machines without coordinates last by name", () =>
   assert.equal(out[2].miles, null);
   assert.deepEqual(sortByDistance([{ name: "b" }, { name: "A" }], null).map((m) => m.name), ["A", "b"]);
 });
+
+test("visit: a game that dropped off the lottery's list is still the same game", () => {
+  const d = visitDiff([scan("a", "02"), scan("b", "09")], [
+    { scan_id: "a", game_num: 7, name: "100x The Money", price: 20, status: "available" },
+    { scan_id: "b", game_num: null, name: "100X THE MONEY", price: 20, status: "available" },
+  ]);
+  assert.deepEqual(d, { fresh: [], gone: [], notSeen: [] });
+});
