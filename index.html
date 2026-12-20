@@ -53,6 +53,21 @@
   .stat { font-size: 15px; font-variant-numeric: tabular-nums; }
   .sub { font-size: 13px; color: var(--dim); margin-top: 2px; }
   .flag { color: var(--warn); }
+  .pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+  .pill { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 650; line-height: 1; padding: 4px 8px 4px 6px; border-radius: 999px; border: 1px solid; white-space: nowrap; }
+  .pill svg { width: 12px; height: 12px; flex: none; fill: currentColor; }
+  .pill.best { color: #f2cc60; border-color: #6b5518; background: #2b2410; }
+  .pill.good { color: #56d364; border-color: #1f5c2c; background: #10261a; }
+  .pill.warn { color: #e3b341; border-color: #5c4a14; background: #261f0e; }
+  .pill.bad { color: #ff7b72; border-color: #6b2622; background: #2a1414; }
+  .standout { border-color: #6b5518; }
+  .so-row { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+  .so-row.lead { border-top: 0; padding-top: 6px; }
+  .so-row img { width: 54px; height: 54px; object-fit: cover; object-position: top; border-radius: 8px; border: 1px solid var(--line); flex: none; background: var(--panel2); }
+  .so-row .body { flex: 1; min-width: 0; }
+  .so-row ul { list-style: none; margin-top: 6px; }
+  .so-row li { font-size: 13px; color: var(--dim); margin-top: 3px; }
+  .so-head { font-size: 13px; margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
   .first { border-color: var(--accent); }
   details { margin-top: 8px; }
   #selBox { margin-top: 12px; }
@@ -118,7 +133,7 @@
 <script type="module">
 // Bump the ?v= number whenever score.js changes. Without it a phone can pair this page with an
 // older cached score.js, and a tab that needs something new from it shows nothing.
-import { analyze, rank, bestByPrize, METRICS, oddsProblems, addSoldPriors, isOut, mergeTile } from "./score.js?v=5";
+import { analyze, rank, bestByPrize, METRICS, oddsProblems, addSoldPriors, isOut, mergeTile, standouts } from "./score.js?v=6";
 
 const MODEL = "claude-opus-5-5";
 const SDK_URL = "https://esm.sh/@anthropic-ai/sdk@1.8.0";
@@ -230,9 +245,46 @@ function detail(a) {
     <div class="sub" style="margin-top:6px">Game ${a.game.num} · overall 1 in ${a.overall ?? "?"} · <a href="https://www.galottery.com/en-us/games/scratchers/${a.game.num}.html" target="_blank" rel="noopener">galottery.com page</a></div></details>`;
 }
 
+// ---------- standout badges ----------
+// One small picture per kind of flag, so a badge can be read at a glance.
+const ICON = {
+  crown: "M2 13h12l1-8-4 3-3-5-3 5-4-3z",
+  up: "M8 2l5 6h-3v6H6V8H3z",
+  down: "M8 14l5-6h-3V2H6v6H3z",
+  clock: "M8 1a7 7 0 100 14A7 7 0 008 1zm-1 3h2v4l3 2-1 1.6L7 9z",
+  gem: "M4 2h8l3 4-7 9-7-9z",
+  coin: "M8 1a7 7 0 100 14A7 7 0 008 1zm-1 3h2v8H7z",
+  check: "M6.3 12.5L2 8.2l1.5-1.5 2.8 2.8L12.5 3 14 4.5z",
+  x: "M3.5 2L8 6.5 12.5 2 14 3.5 9.5 8l4.5 4.5-1.5 1.5L8 9.5 3.5 14 2 12.5 6.5 8 2 3.5z",
+};
+const KIND_ICON = { "best-big": "crown", "best-jackpot": "crown", "best-ret": "crown", "best-any": "crown", hot: "up", boost: "clock", untouched: "gem",
+  "payback-high": "coin", "wins-often": "check", gone: "x", drained: "down", "payback-low": "down" };
+let FLAGS = new Map();
+const flagsOf = (a) => FLAGS.get(a.game.num) || [];
+const pill = (f) => `<span class="pill ${f.tone}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="${ICON[KIND_ICON[f.kind]] || ICON.check}"/></svg>${esc(f.label)}</span>`;
+const pills = (a) => { const fs = flagsOf(a); return fs.length ? `<div class="pills">${fs.map(pill).join("")}</div>` : ""; };
+// The lottery's odds image has the ticket artwork at the top, which is what the machine tile shows.
+const ticketArt = (n) => `https://www.galottery.com/content/dam/portal/images/scratchers-games/${n}/odds.jpg`;
+
+function standoutCard(all) {
+  const isGood = (r) => r.fs.some((f) => f.tone === "best" || f.tone === "good");
+  const weight = (r) => r.fs.reduce((s, f) => s + ({ best: 10, good: 3, warn: -2, bad: -4 }[f.tone] || 0), 0);
+  const rows = all.map((a) => ({ a, fs: flagsOf(a) })).filter((r) => r.fs.length).sort((x, y) => weight(y) - weight(x));
+  const good = rows.filter(isGood).slice(0, 6);
+  const avoid = rows.filter((r) => !isGood(r)).reverse().slice(0, 4);
+  if (!good.length && !avoid.length) return "";
+  const row = ({ a, fs }, i) => `<div class="so-row ${i === 0 ? "lead" : ""}"><img src="${ticketArt(a.game.num)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">
+    <div class="body"><div class="top"><span class="name">${esc(a.game.name)}</span><span class="price">$${a.price}</span></div>
+    <div class="pills">${fs.map(pill).join("")}</div><ul>${fs.map((f) => `<li>${esc(f.detail)}</li>`).join("")}</ul></div></div>`;
+  return `<div class="card standout"><div class="top"><span class="name">Standouts on this machine</span></div>
+    <div class="sub">What is unusual about the odds of the games in front of you, compared with every active game.</div>
+    ${good.map(row).join("")}
+    ${avoid.length ? `<div class="so-head"><span class="flag">Think twice</span></div>${avoid.map(row).join("")}` : ""}</div>`;
+}
+
 function card(i, a, score, stat, extra = "") {
   return `<div class="card ${i === 0 ? "first" : ""}"><div class="top"><span class="rank">${i + 1}</span><span class="name">${esc(a.game.name)}</span><span class="price">$${a.price}</span></div>
-    <div class="bar"><i style="width:${Math.max(score, 2)}%"></i></div><div class="stat">${stat}</div>${extra ? `<div class="sub">${extra}</div>` : ""}<div class="sub">${subLine(a)}</div>${detail(a)}</div>`;
+    <div class="bar"><i style="width:${Math.max(score, 2)}%"></i></div><div class="stat">${stat}</div>${extra ? `<div class="sub">${extra}</div>` : ""}<div class="sub">${subLine(a)}</div>${pills(a)}${detail(a)}</div>`;
 }
 
 function render() {
@@ -248,6 +300,10 @@ function render() {
   $("budget").innerHTML = [[0, "Any price"], ...prices.map((p) => [p, `≤ $${p}`])].map(([p, l]) => `<button data-max="${p}" class="${p === maxPrice ? "on" : ""}">${l}</button>`).join("");
   $("tabs").innerHTML = TABS.map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? "on" : ""}">${l}</button>`).join("");
   $("tabHint").textContent = TABS.find((t) => t[0] === tab)[2];
+
+  // Flags compare the games shown against every active game; crowns only when a machine is scanned.
+  const everything = [...GAMES.values()].map(analyze).filter(Boolean);
+  FLAGS = standouts(all, everything, { machine: selected.size > 0 });
 
   let html = "";
   if (!all.length) html = `<div class="card"><div class="sub">No games match.</div></div>`;
@@ -265,7 +321,7 @@ function render() {
       `<div class="card"><div class="top"><span class="name">${esc(a.game.name)}</span><span class="price">$${a.price}</span></div>
         <div class="stat" style="margin-top:6px">Top prize ${prizeName(a)} · ${oneIn(a.pTop)}</div>
         <div class="sub">Pays back about ${(a.returnRate * 100).toFixed(0)}¢ per $1 · wins ${oneIn(a.pAny)}</div>
-        <div class="sub">${subLine(a)}</div>${detail(a)}</div>`).join("");
+        <div class="sub">${subLine(a)}</div>${pills(a)}${detail(a)}</div>`).join("");
   } else if (!METRICS[tab]) {
     html = `<div class="card"><div class="sub"><span class="flag">This tab needs a newer copy of the app.</span> Close this browser tab and open the app again.</div></div>`;
   } else {
@@ -275,7 +331,7 @@ function render() {
       (rows.length > limit ? `<div class="sub" style="margin-top:8px">Showing the top ${limit} of ${rows.length}.</div>` : "");
     if (!rows.length) html = `<div class="card"><div class="sub">None of these games has a prize in this range still available.</div></div>`;
   }
-  $("results").innerHTML = html;
+  $("results").innerHTML = (selected.size && all.length ? standoutCard(all) : "") + html;
 }
 
 // ---------- manual add ----------
