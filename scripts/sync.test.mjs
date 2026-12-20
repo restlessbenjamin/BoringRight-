@@ -239,3 +239,22 @@ test("sync: refused changes can be thrown away", async () => {
   s.discardFailed();
   assert.deepEqual([s.failed().length, s.all("scans").length], [0, 0]);
 });
+
+test("sync: saving a row with nothing changed adds no waiting change", async () => {
+  const { s, remote, calls } = setup();
+  remote.online = false;
+  s.put("tickets", { id: "t", name: "Loteria", price: 2, pack: null });
+  assert.equal(s.pending(), 1);
+  s.put("tickets", { ...s.all("tickets")[0] });
+  s.put("tickets", { id: "t", name: "Loteria", price: 2, pack: null });
+  assert.equal(s.pending(), 1);
+  s.put("tickets", { id: "t", name: "Loteria", price: 5, pack: null });
+  assert.equal(s.pending(), 2);
+  s.put("tickets", [{ id: "t", price: 5 }, { id: "u", name: "New" }]);
+  assert.equal(s.pending(), 3);
+  remote.online = true;
+  await s.flush();
+  assert.deepEqual(calls.at(-1), ["tickets", "u"]);
+  s.put("tickets", { id: "u", name: "New" });
+  assert.equal(s.pending(), 0);
+});

@@ -76,6 +76,12 @@ export function createSync({ storage, remote, now = () => new Date().toISOString
     return { ...row, id: row.id || uuid(), owner: user, updated_at };
   }
   const upsert = (table, rows) => ({ opId: uuid(), kind: "upsert", table, rows: rows.map((r) => stamp(table, r)) });
+  /** The row as it stands, when saving `row` would change nothing in it. */
+  function unchanged(table, row) {
+    const old = row.id && all(table).find((r) => r.id === row.id);
+    const same = (k) => k === "updated_at" || k === "owner" || JSON.stringify(row[k] ?? null) === JSON.stringify(old[k] ?? null);
+    return old && Object.keys(row).every(same) ? old : null;
+  }
 
   function all(table) {
     if (!user) return [];
@@ -118,9 +124,15 @@ export function createSync({ storage, remote, now = () => new Date().toISOString
   return {
     setUser(id) { user = id || null; },
     put(table, row) {
-      const op = upsert(table, Array.isArray(row) ? row : [row]);
-      enqueue([op]);
-      return Array.isArray(row) ? op.rows : op.rows[0];
+      if (!user) throw new Error("Sign in to save this.");
+      // Saving with nothing changed is not a change to send.
+      const list = Array.isArray(row) ? row : [row];
+      const olds = list.map((r) => unchanged(table, r));
+      const op = upsert(table, list.filter((_, i) => !olds[i]));
+      if (op.rows.length) enqueue([op]);
+      let n = 0;
+      const out = olds.map((o) => o || op.rows[n++]);
+      return Array.isArray(row) ? out : out[0];
     },
     /** Save [table, row or rows] pairs together: all are kept or none. */
     putAll(changes) { enqueue(changes.map(([table, row]) => upsert(table, Array.isArray(row) ? row : [row]))); },
