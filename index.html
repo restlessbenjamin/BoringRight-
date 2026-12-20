@@ -412,7 +412,7 @@ const logApp = {
   // The odds as they stood at purchase: retired games disappear from the lottery's list.
   snapshot(num) { const g = GAMES.get(num); return g ? { asOf: DATA.asOf, launch: g.launch, odds: g.odds, tops: g.tops } : null; },
 };
-import("./logui.js?v=2").then((m) => { log = m.createLog(logApp); $("openLog").hidden = false; render(); }).catch((e) => console.warn("Log unavailable", e));
+import("./logui.js?v=3").then((m) => { log = m.createLog(logApp); $("openLog").hidden = false; render(); }).catch((e) => console.warn("Log unavailable", e));
 $("openLog").onclick = () => { const open = $("logView").hidden; show(open ? "log" : "odds"); if (open) log.open(); };
 $("saveVisit").onclick = () => { show("log"); log.save(); };
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

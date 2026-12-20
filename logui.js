@@ -178,6 +178,7 @@ export function createLog(app) {
         ${machines.some((m) => m.lat != null) ? `<button class="ghost" data-do="nearest">Put the nearest first</button>` : ""}
         <div id="new-machine" ${picked === "new" ? "" : "hidden"}>${machineFields({})}</div>
         ${check("whole", !v.failed, "I got the whole screen")}
+        ${field("Photo taken", `<input id="scan-when" type="datetime-local" value="${forInput(new Date(v.at || Date.now()))}">`)}
         <div class="sub">Untick this if some tickets were out of the photos, so they are not marked as gone.</div>
         <div class="row" style="margin-top:12px"><button class="primary" data-do="savevisit">Save</button></div></div>`;
     },
@@ -341,10 +342,13 @@ export function createLog(app) {
       const v = app.visit();
       if (!v.tiles.length) throw new Error("There is nothing to save yet. Scan a machine first.");
       const picked = val("pick-machine");
+      const when = new Date(val("scan-when") || v.at || Date.now());
+      if (isNaN(when)) throw new Error("Enter when the photo was taken.");
+      if (when > Date.now() + 60000) throw new Error("The photo date cannot be in the future.");
       const machine_id = picked === "new" ? crypto.randomUUID() : picked, scan_id = crypto.randomUUID();
       sync.putAll([
         ...(picked === "new" ? [["machines", { ...readMachine(), id: machine_id }]] : []),
-        ["scans", { id: scan_id, machine_id, scanned_at: v.at || new Date().toISOString(), whole_screen: ticked("whole"), photo_count: v.photos }],
+        ["scans", { id: scan_id, machine_id, scanned_at: when.toISOString(), whole_screen: ticked("whole"), photo_count: v.photos }],
         ["scan_tiles", v.tiles.map((t) => ({ ...t, scan_id }))],
       ]);
       app.clearVisit();
