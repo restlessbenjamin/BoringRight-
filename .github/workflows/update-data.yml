@@ -33,6 +33,14 @@ jobs:
         env:
           KEEP_HISTORY: "1"
       - run: node --test
+      # The log's free-plan database is paused when nobody uses it for a while; this harmless call keeps
+      # it awake. The key is the public one the page uses. A failure here must not stop the data refresh.
+      - name: Keep the log database awake
+        continue-on-error: true
+        run: >
+          curl --fail --silent --show-error --max-time 30 -X POST
+          -H "apikey: sb_publishable_uAIzzUKx61fjxy_sXrJSdw_ssfLeJmN" -H "content-type: application/json" -d "{}"
+          https://lijjcwhkuqwecikwdqfa.supabase.co/rest/v1/rpc/ping
       # main is protected, so the refreshed data is published on its own "data"
       # branch (main plus one data commit). The app reads games.json from there.
       - name: Publish refreshed data to the data branch
