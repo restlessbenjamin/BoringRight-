@@ -1,6 +1,6 @@
 // Screens for machines, tickets and totals. Draws into one element and keeps its own state.
 import { visitDiff, totals, groupTotals, monthKey, toCsv, sortByDistance } from "./log.js?v=1";
-import { createSync } from "./sync.js?v=1";
+import { createSync } from "./sync.js?v=2";
 import { remote, auth } from "./cloud.js?v=1";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
